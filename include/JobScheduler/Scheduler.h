@@ -39,11 +39,14 @@ private:
     uint64_t JobIdCounter = 0;
     std::unordered_map<JobId, Record> records;
     mutable std::mutex SchedulerMutex;
+    bool ShuttingDown = false;
+    std::mutex ShutDownMutex;
     WorkerPool workerPool;
 
     [[nodiscard]] Record FindRecord(JobId id) const;
-    void OnJobStarted(JobId id);
+    [[nodiscard]] bool OnJobStarted(JobId id);
     void OnJobFinished(JobId id, EJobState state, Result<Success> result);
+    bool CancelJob(JobId id);
 
 public:
     explicit Scheduler(std::size_t workerscount = 0);
@@ -53,6 +56,8 @@ public:
     Scheduler& operator=(Scheduler&&) = delete;
     bool RunNext();
     size_t RunAll();
+    ~Scheduler();
+    void ShutDown();
 
     Result<JobHandle> Submit(SubmitSpecs specs);
 };

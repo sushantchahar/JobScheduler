@@ -16,6 +16,11 @@ OnFinish(onFinish)
     }
 }
 
+WorkerPool::~WorkerPool()
+{
+    Stop();
+}
+
 void WorkerPool::WorkerLoop(std::stop_token token)
 {
     while (true)
@@ -26,11 +31,26 @@ void WorkerPool::WorkerLoop(std::stop_token token)
         Job job = std::move(*next);
         const JobId id = job.GetId();
 
+        if (!OnStart(id)) continue;
+
         [[maybe_unused]] const bool toRunning = job.TryTransition(EJobState::Running);
         assert(toRunning);
-        OnStart(id);
-        Result<Success> result = JobExecuter::RunJobSafely(job);
+
+        const Result<Success> result = JobExecuter::RunJobSafely(job);
         job.Complete(result);
         OnFinish(id, job.GetState(), std::move(result));
+    }
+}
+
+void WorkerPool::Stop()
+{
+    for (auto& worker : workers)
+    {
+        worker.request_stop();
+    }
+
+    for (auto& worker : workers)
+    {
+        if (worker.joinable()) {worker.join();}
     }
 }

@@ -12,7 +12,7 @@
 
 class WorkerPool
 {
-    using StartCallback = std::function<void(JobId id)>;
+    using StartCallback = std::function<bool(JobId id)>;
     using FinishCallback = std::function<void(JobId, EJobState, Result<Success>)>;
 
 private:
@@ -28,6 +28,8 @@ public:
     WorkerPool(const WorkerPool&) = delete;
     WorkerPool& operator=(const WorkerPool&) = delete;
     [[nodiscard]] std::size_t WorkersCount() const {return workers.size();}
+    void Stop();
+    ~WorkerPool();
 };
 
 #endif //JOBSCHEDULER_WORKERPOOL_H
