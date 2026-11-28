@@ -10,7 +10,7 @@ Scheduler::Scheduler(std::size_t workerscount) :
 workerPool(
     jobQueue,
     workerscount,
-    [this](JobId id) {OnJobStarted(id);},
+    [this](JobId id) {return OnJobStarted(id);},
     [this](JobId id, EJobState state, Result<Success> result) {OnJobFinished(id, state, std::move(result));}
     )
 {}
@@ -47,13 +47,15 @@ Scheduler::Record Scheduler::FindRecord(JobId id) const
     return it->second;
 }
 
-void Scheduler::OnJobStarted(JobId id)
+bool Scheduler::OnJobStarted(JobId id)
 {
     std::lock_guard<std::mutex> lock(SchedulerMutex);
     auto it = records.find(id);
     assert(it != records.end());
+    if (it->second.State != EJobState::Pending) {return false;}
     assert(it->second.State == EJobState::Pending);
     it->second.State = EJobState::Running;
+    return true;
 }
 
 void Scheduler::OnJobFinished(JobId id, EJobState state, Result<Success> result)
@@ -68,17 +70,21 @@ void Scheduler::OnJobFinished(JobId id, EJobState state, Result<Success> result)
 bool Scheduler::RunNext()
 {
     assert(workerPool.WorkersCount() == 0);
-    auto job = jobQueue.TryPop();
-    if (!job) return false;
+    while (true)
+    {
+        auto job = jobQueue.TryPop();
+        if (!job) return false;
 
-    [[maybe_unused]] const bool IsMoved = job->TryTransition(EJobState::Running);
-    assert(IsMoved);
-    OnJobStarted(job->GetId());
+        if (!OnJobStarted(job->GetId())) continue;
 
-    const Result<Success> result = JobExecuter::RunJobSafely(*job);
-    job->Complete(result);
-    OnJobFinished(job->GetId(), job->GetState(), result);
-    return true;
+        [[maybe_unused]] const bool IsMoved = job->TryTransition(EJobState::Running);
+        assert(IsMoved);
+
+        const Result<Success> result = JobExecuter::RunJobSafely(*job);
+        job->Complete(result);
+        OnJobFinished(job->GetId(), job->GetState(), result);
+        return true;
+    }
 }
 
 size_t Scheduler::RunAll()
@@ -116,4 +122,14 @@ void Scheduler::ShutDown()
         assert(it != records.end());
         it->second.State = EJobState::Cancelled;
     }
+}
+
+bool Scheduler::CancelJob(JobId id)
+{
+    std::lock_guard<std::mutex> lock(SchedulerMutex);
+    auto it = records.find(id);
+    assert(it != records.end());
+    if (it->second.State != EJobState::Pending) {return false;}
+    it->second.State = EJobState::Cancelled;
+    return true;
 }

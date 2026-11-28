@@ -44,8 +44,9 @@ private:
     WorkerPool workerPool;
 
     [[nodiscard]] Record FindRecord(JobId id) const;
-    void OnJobStarted(JobId id);
+    [[nodiscard]] bool OnJobStarted(JobId id);
     void OnJobFinished(JobId id, EJobState state, Result<Success> result);
+    bool CancelJob(JobId id);
 
 public:
     explicit Scheduler(std::size_t workerscount = 0);

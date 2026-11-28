@@ -20,3 +20,8 @@ std::optional<Result<Success>> JobHandle::Outcome() const
     auto record = scheduler->FindRecord(id);
     return record.Outcome;
 }
+
+bool JobHandle::Cancel() const
+{
+    return scheduler->CancelJob(id);
+}

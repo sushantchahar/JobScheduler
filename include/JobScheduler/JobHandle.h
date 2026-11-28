@@ -12,7 +12,7 @@ class JobHandle
 {
     friend class Scheduler;
     JobId id;
-    const Scheduler* scheduler = nullptr;
+    Scheduler* scheduler = nullptr;
 
     JobHandle(JobId idparam, Scheduler& schedulerparam) : id(idparam), scheduler(&schedulerparam) {}
 
@@ -22,6 +22,7 @@ public:
     [[nodiscard]] EJobState State() const;
     [[nodiscard]] bool IsFinished() const;
     [[nodiscard]] std::optional<Result<Success>> Outcome() const;
+    [[nodiscard]] bool Cancel() const;
 };
 
 #endif //JOBSCHEDULER_JOBHANDLE_H

@@ -32,7 +32,7 @@ TEST(WorkerPoolTest, RunAllJobsOnWorkers)
     {
         WorkerPool pool(queue,
         4,
-        [&started](JobId) {started++;},
+        [&started](JobId) {started++; return true;},
         [&finished, &done](JobId, EJobState, Result<Success>) {finished++; done.count_down();}
         );
 
@@ -48,7 +48,7 @@ TEST(WorkerPoolTest, DestroysCleanlyWhenIdle)
 {
     JobQueue queue;
     {
-        WorkerPool pool(queue, 4, [](JobId) {}, [](JobId, EJobState, Result<Success>) {});
+        WorkerPool pool(queue, 4, [](JobId) {return true;}, [](JobId, EJobState, Result<Success>) {});
     }
 }
 
@@ -58,7 +58,7 @@ TEST(WorkerPoolTest, StopIsIdempotent)
     WorkerPool workerPool
     (queue,
     4,
-    [](JobId) {},
+    [](JobId) {return true;},
     [](JobId, EJobState, Result<Success>) {}
     );
 
@@ -99,7 +99,7 @@ TEST(WorkerPoolTest, StopFinishesRunningJobAndLeavesPendingJobs)
     {
         WorkerPool pool(queue,
         1,
-        [](JobId) {},
+        [](JobId) {return true;},
         [&finished](JobId, EJobState, Result<Success>) { finished++; }
         );
 
