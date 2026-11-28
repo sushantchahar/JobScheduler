@@ -9,6 +9,16 @@
 #include <unordered_set>
 #include <latch>
 
+static bool WaitUntilFinished(const JobHandle& handle, std::chrono::seconds limit = std::chrono::seconds(5))
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (!handle.IsFinished() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return handle.IsFinished();
+}
+
 TEST(SchedulerConcurrencyTest, WorkersRunAllSubmittedJobs)
 {
     std::atomic<int> ran{0};
@@ -168,4 +178,143 @@ TEST(SchedulerConcurrencyTest, ShutdownIsIdempotent)
     scheduler.ShutDown();
     scheduler.ShutDown();
     SUCCEED();   // the destructor calls Shutdown a third time
+}
+
+TEST(SchedulerConcurrencyTest, CancelPendingJobSkipsIt)
+{
+    std::latch started(1);
+    std::atomic<bool> release{false};
+    std::atomic<int> pendingRan{0};
+    Scheduler scheduler(1);
+
+    SubmitSpecs blockerSpecs("Blocker", EPriority::High, [&]() -> Result<Success>
+    {
+        started.count_down();
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return Success{};
+    });
+    auto blockerResult = scheduler.Submit(blockerSpecs);
+    ASSERT_TRUE(blockerResult.IsOk());
+    started.wait();
+
+    SubmitSpecs pendingSpecs("Pending", EPriority::Low, [&pendingRan]() -> Result<Success>
+    {
+        pendingRan++;
+        return Success{};
+    });
+    auto pendingResult = scheduler.Submit(pendingSpecs);
+    ASSERT_TRUE(pendingResult.IsOk());
+    JobHandle pending = pendingResult.GetValue();
+
+    SubmitSpecs markerSpecs("Marker", EPriority::Low, []() -> Result<Success> { return Success{}; });
+    auto markerResult = scheduler.Submit(markerSpecs);
+    ASSERT_TRUE(markerResult.IsOk());
+    JobHandle marker = markerResult.GetValue();
+
+    EXPECT_TRUE(pending.Cancel());
+    EXPECT_EQ(pending.State(), EJobState::Cancelled);
+    EXPECT_FALSE(pending.Cancel());
+
+    release = true;
+    ASSERT_TRUE(WaitUntilFinished(marker));
+    EXPECT_EQ(pendingRan, 0);
+    EXPECT_EQ(pending.State(), EJobState::Cancelled);
+}
+
+TEST(SchedulerConcurrencyTest, CancelRunningJobFails)
+{
+    std::latch started(1);
+    std::atomic<bool> release{false};
+    Scheduler scheduler(1);
+
+    SubmitSpecs specs("Blocker", EPriority::Normal, [&]() -> Result<Success>
+    {
+        started.count_down();
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return Success{};
+    });
+    auto result = scheduler.Submit(specs);
+    ASSERT_TRUE(result.IsOk());
+    JobHandle job = result.GetValue();
+    started.wait();
+
+    EXPECT_FALSE(job.Cancel());
+    release = true;
+    ASSERT_TRUE(WaitUntilFinished(job));
+    EXPECT_EQ(job.State(), EJobState::Succeeded);
+}
+
+TEST(SchedulerConcurrencyTest, CancelFinishedJobFails)
+{
+    Scheduler scheduler(2);
+    SubmitSpecs specs("Quick", EPriority::Normal, []() -> Result<Success> { return Success{}; });
+    auto result = scheduler.Submit(specs);
+    ASSERT_TRUE(result.IsOk());
+    JobHandle job = result.GetValue();
+
+    ASSERT_TRUE(WaitUntilFinished(job));
+    EXPECT_FALSE(job.Cancel());
+    EXPECT_EQ(job.State(), EJobState::Succeeded);
+}
+
+TEST(SchedulerConcurrencyTest, CancelWithZeroWorkersIsSkippedByRunAll)
+{
+    std::atomic<int> ran{0};
+    Scheduler scheduler;
+
+    std::vector<JobHandle> handles;
+    for (int i = 0; i < 3; ++i)
+    {
+        SubmitSpecs specs("Job", EPriority::Normal, [&ran]() -> Result<Success>
+        {
+            ran++;
+            return Success{};
+        });
+        auto result = scheduler.Submit(specs);
+        ASSERT_TRUE(result.IsOk());
+        handles.push_back(result.GetValue());
+    }
+
+    EXPECT_TRUE(handles[1].Cancel());
+    EXPECT_EQ(scheduler.RunAll(), 2u);
+    EXPECT_EQ(ran, 2);
+    EXPECT_EQ(handles[0].State(), EJobState::Succeeded);
+    EXPECT_EQ(handles[1].State(), EJobState::Cancelled);
+    EXPECT_EQ(handles[2].State(), EJobState::Succeeded);
+}
+
+TEST(SchedulerConcurrencyTest, CancelRacingWithWorkersNeverRunsCancelledJob)
+{
+    constexpr int JOBS = 500;
+    std::atomic<int> ran{0};
+    Scheduler scheduler(4);
+
+    std::vector<JobHandle> handles;
+    for (int i = 0; i < JOBS; ++i)
+    {
+        SubmitSpecs specs("Job", EPriority::Normal, [&ran]() -> Result<Success>
+        {
+            ran++;
+            return Success{};
+        });
+        auto result = scheduler.Submit(specs);
+        ASSERT_TRUE(result.IsOk());
+        handles.push_back(result.GetValue());
+    }
+
+    int cancelled = 0;
+    for (const auto& handle : handles)
+    {
+        if (handle.Cancel()) ++cancelled;
+    }
+
+    int succeeded = 0;
+    for (const auto& handle : handles)
+    {
+        ASSERT_TRUE(WaitUntilFinished(handle));
+        if (handle.State() == EJobState::Succeeded) ++succeeded;
+    }
+
+    EXPECT_EQ(succeeded + cancelled, JOBS);
+    EXPECT_EQ(ran, succeeded);
 }
