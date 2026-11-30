@@ -4,6 +4,15 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(ENABLE_TSAN "Build with ThreadSanitizer" OFF)
+if (ENABLE_TSAN)
+    if (NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "ThreadSanitizer needs GCC OR Clang (use WSL or CI, not MSVC/MinGW)")
+    endif ()
+    add_compile_options(-fsanitize=thread -g -O1 -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
+endif ()
+
 # Enable compiler warnings for targets. Exclude googletests as warnings are for only the code which ownership is ours
 add_library(JobSchedulerWarnings INTERFACE)
 if (MSVC)
@@ -62,6 +71,7 @@ add_executable(Tests
     tests/SchedulerTest.cpp
     tests/WorkerPoolTest.cpp
     tests/SchedulerConcurrencyTest.cpp
+    tests/SchedulerStressTest.cpp
 )
 
 # Link test executable with library and GTest

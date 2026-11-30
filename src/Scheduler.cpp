@@ -23,17 +23,17 @@ Scheduler::~Scheduler()
 Result<JobHandle> Scheduler::Submit(SubmitSpecs specs)
 {
     if (!specs.Callable) return Error{EErrorCode::InvalidArgument, "Callable cannot be empty"};
-    if (ShuttingDown) return Error{EErrorCode::SchedulerStopped, "Scheduler is shut down"};
     JobId id(0);
     {
         std::lock_guard<std::mutex> lock(SchedulerMutex);
+        if (ShuttingDown) return Error{EErrorCode::SchedulerStopped, "Scheduler is shut down"};
         id = JobId(JobIdCounter++);
         records.emplace(id, Record());
+        Job job(id, std::move(specs.Name), specs.Priority, std::move(specs.Callable));
+        jobQueue.Push(std::move(job));
     }
 
-    Job job(id, std::move(specs.Name), specs.Priority, std::move(specs.Callable));
-    JobHandle handle(job.GetId(), *this);
-    jobQueue.Push(std::move(job));
+    JobHandle handle(id, *this);
 
     return handle;
 }
