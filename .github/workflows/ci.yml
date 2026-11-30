@@ -23,3 +23,18 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+  tsan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lower address randomisation for ThreadSanitizer
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure with ThreadSanitizer
+        run: cmake -S . -B build-tsan -DENABLE_TSAN=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - name: Build
+        run: cmake --build build-tsan -j
+      - name: Test under ThreadSanitizer
+        working-directory: build-tsan
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --output-on-failure --timeout 300
