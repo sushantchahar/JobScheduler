@@ -19,6 +19,7 @@ struct SubmitSpecs
     std::string Name;
     EPriority Priority = EPriority::Normal;
     std::function<Result<Success>()> Callable;
+    bool ShouldRetry = false;
 };
 
 class Scheduler

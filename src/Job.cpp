@@ -3,11 +3,14 @@
 #include <cassert>
 #include <utility>
 
-Job::Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable) :
+Job::Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable,
+std::optional<RetryPolicy> retryPolicy
+) :
 Id(id),
 Name(std::move(name)),
 Priority(priority),
-Callable(std::move(callable))
+Callable(std::move(callable)),
+retry_policy(retryPolicy)
 {
     if (!Callable) {throw std::invalid_argument("Callable cannot be null");}
 }

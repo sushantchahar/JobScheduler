@@ -8,6 +8,8 @@
 #include <functional>
 #include <string>
 #include <optional>
+#include <chrono>
+#include <JobScheduler/RetryPolicy.h>
 
 class Job
 {
@@ -18,9 +20,15 @@ private:
     EPriority Priority;
     std::function<Result<Success>()> Callable;
     std::optional<Result<Success>> Outcome;
+    std::size_t attempts = 0;
+    std::chrono::steady_clock::time_point readyAt = std::chrono::steady_clock::now();
+    std::optional<RetryPolicy> retry_policy;
+    bool retry = false;
 
 public:
-    Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable);
+    Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable,
+        std::optional<RetryPolicy> retryPolicy = std::nullopt
+    );
     const std::string& GetName() const;
     JobId GetId() const;
     EPriority GetPriority() const;
