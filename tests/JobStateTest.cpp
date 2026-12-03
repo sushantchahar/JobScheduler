@@ -16,7 +16,8 @@
         (From == EJobState::Pending && To == EJobState::Cancelled) ||
         (From == EJobState::Running && To == EJobState::Failed) ||
         (From == EJobState::Running && To == EJobState::Succeeded) ||
-        (From == EJobState::Running && To == EJobState::Cancelled);
+        (From == EJobState::Running && To == EJobState::Cancelled) ||
+        (From == EJobState::Running && To == EJobState::Pending);
 }
 
 TEST(JobStateTest, IsDefaultJobStateIsCreated)
@@ -50,4 +51,5 @@ TEST(JobStateTest, IsValidTransition)
  EXPECT_TRUE(IsValidTransition(EJobState::Running, EJobState::Succeeded));
  EXPECT_TRUE(IsValidTransition(EJobState::Running, EJobState::Failed));
  EXPECT_TRUE(IsValidTransition(EJobState::Running, EJobState::Cancelled));
+ EXPECT_TRUE(IsValidTransition(EJobState::Running, EJobState::Pending));
 }
