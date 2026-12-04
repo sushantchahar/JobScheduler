@@ -27,15 +27,27 @@ struct EntryCompare
     }
 };
 
+struct WaitingCompare
+{
+    bool operator() (const Entry& lhs, const Entry& rhs) const
+    {
+        if (lhs.job.GetReadyAt() < rhs.job.GetReadyAt()) return false;
+        else if (lhs.job.GetReadyAt() > rhs.job.GetReadyAt()) return true;
+        else return lhs.sequence > rhs.sequence;
+    }
+};
+
 class JobQueue
 {
 private:
     std::vector<Entry> Heap;
+    std::vector<Entry> Waiting;
     uint64_t NextSequence = 0;
     mutable std::mutex QueueMutex;
     std::condition_variable_any QueueCondition;
 
     std::optional<Job> PopLocked();
+    void PromoteDueLocked();
 
 public:
     void Push(Job&& job);

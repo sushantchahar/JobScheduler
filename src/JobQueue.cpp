@@ -8,10 +8,22 @@ void JobQueue::Push(Job&& job)
     [[maybe_unused]] bool IsJobTransition = job.TryTransition(EJobState::Pending);
     assert(IsJobTransition);
 
+    const auto readyAt = job.GetReadyAt();
     Entry entry(std::move(job), NextSequence++);
-    Heap.push_back(std::move(entry));
-    std::push_heap(Heap.begin(), Heap.end(), EntryCompare{});
-    QueueCondition.notify_one();
+    if (readyAt <= std::chrono::steady_clock::now())
+    {
+        Heap.push_back(std::move(entry));
+        std::push_heap(Heap.begin(), Heap.end(), EntryCompare{});
+        QueueCondition.notify_one();
+    }
+
+    else
+    {
+        Waiting.push_back(std::move(entry));
+        std::push_heap(Waiting.begin(), Waiting.end(), WaitingCompare{});
+        QueueCondition.notify_all();
+    }
+
 }
 
 std::optional<Job> JobQueue::TryPop()
@@ -22,6 +34,7 @@ std::optional<Job> JobQueue::TryPop()
 
 std::optional<Job> JobQueue::PopLocked()
 {
+    PromoteDueLocked();
     if (Heap.empty()) return std::nullopt;
     std::pop_heap(Heap.begin(), Heap.end(), EntryCompare{});
     std::optional<Job> job = std::move(Heap.back().job);
@@ -29,33 +42,60 @@ std::optional<Job> JobQueue::PopLocked()
     return job;
 }
 
+void JobQueue::PromoteDueLocked()
+{
+    const auto now = std::chrono::steady_clock::now();
+
+    while (!Waiting.empty() && Waiting.front().job.GetReadyAt() <= now)
+    {
+        std::pop_heap(Waiting.begin(), Waiting.end(), WaitingCompare{});
+        Heap.push_back(std::move(Waiting.back()));
+        Waiting.pop_back();
+        std::push_heap(Heap.begin(), Heap.end(), EntryCompare{});
+    }
+}
+
 std::optional<Job> JobQueue::Pop()
 {
-    // It blocks pop when queue is empty
-    std::unique_lock<std::mutex> lock(QueueMutex);
-    QueueCondition.wait(lock, [this]() { return !Heap.empty(); });
-    return PopLocked();
+    return Pop(std::stop_token{});
 }
 
 std::optional<Job> JobQueue::Pop(std::stop_token token)
 {
     std::unique_lock<std::mutex> lock(QueueMutex);
-    const bool HasJob = QueueCondition.wait(lock, token, [this]() { return !Heap.empty(); });
-    if (!HasJob || token.stop_requested())
+    while (true)
     {
-        return std::nullopt;
+        if (token.stop_requested()) return std::nullopt;
+
+        if (auto job = PopLocked()) return job;
+
+        if (Waiting.empty())
+        {
+            // Nothing at all: sleep until any job arrives or stop is requested.
+            QueueCondition.wait(lock, token, [this]() {
+                return !Heap.empty() || !Waiting.empty();
+            });
+        }
+        else
+        {
+            // Only not-yet-due jobs: sleep until the earliest is due.
+            const auto deadline = Waiting.front().job.GetReadyAt();
+            QueueCondition.wait_until(lock, token, deadline, [this, deadline]() {
+                return !Heap.empty() ||
+                       (!Waiting.empty() && Waiting.front().job.GetReadyAt() < deadline);
+            });
+        }
     }
-    return PopLocked();
 }
 
 std::size_t JobQueue::Size() const
 {
     std::lock_guard<std::mutex> lock(QueueMutex);
-    return Heap.size();
+    return Heap.size() + Waiting.size();
 }
 
 bool JobQueue::Empty() const
 {
     std::lock_guard<std::mutex> lock(QueueMutex);
-    return Heap.empty();
+    return Heap.empty() && Waiting.empty();
 }
