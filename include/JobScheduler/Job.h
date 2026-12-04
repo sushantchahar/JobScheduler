@@ -37,6 +37,9 @@ public:
     Result<Success> Invoke() const;
     void Complete(Result<Success> result);
     const Result<Success>& GetOutcome() const;
+    bool CanRetry() const;
+    void PrepareRetry();
+    const std::chrono::steady_clock::time_point GetReadyAt() const;
 };
 
 #endif //JOBSCHEDULER_JOB_H
