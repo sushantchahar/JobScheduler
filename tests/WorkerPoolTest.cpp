@@ -33,7 +33,8 @@ TEST(WorkerPoolTest, RunAllJobsOnWorkers)
         WorkerPool pool(queue,
         4,
         [&started](JobId) {started++; return true;},
-        [&finished, &done](JobId, EJobState, Result<Success>) {finished++; done.count_down();}
+        [&finished, &done](JobId, EJobState, Result<Success>) {finished++; done.count_down();},
+        [](JobId, std::size_t, Result<Success>&) {}
         );
 
         done.wait();
@@ -48,7 +49,7 @@ TEST(WorkerPoolTest, DestroysCleanlyWhenIdle)
 {
     JobQueue queue;
     {
-        WorkerPool pool(queue, 4, [](JobId) {return true;}, [](JobId, EJobState, Result<Success>) {});
+        WorkerPool pool(queue, 4, [](JobId) {return true;}, [](JobId, EJobState, Result<Success>) {}, [](JobId, std::size_t, Result<Success>&) {});
     }
 }
 
@@ -59,7 +60,8 @@ TEST(WorkerPoolTest, StopIsIdempotent)
     (queue,
     4,
     [](JobId) {return true;},
-    [](JobId, EJobState, Result<Success>) {}
+    [](JobId, EJobState, Result<Success>) {},
+    [](JobId, std::size_t, Result<Success>&) {}
     );
 
     workerPool.Stop();
@@ -100,7 +102,8 @@ TEST(WorkerPoolTest, StopFinishesRunningJobAndLeavesPendingJobs)
         WorkerPool pool(queue,
         1,
         [](JobId) {return true;},
-        [&finished](JobId, EJobState, Result<Success>) { finished++; }
+        [&finished](JobId, EJobState, Result<Success>) { finished++; },
+        [](JobId, std::size_t, Result<Success>&) {}
         );
 
         started.wait();
