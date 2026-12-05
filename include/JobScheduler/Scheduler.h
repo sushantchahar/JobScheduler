@@ -13,6 +13,7 @@
 #include <string>
 #include <mutex>
 #include <JobScheduler/WorkerPool.h>
+#include <JobScheduler/RetryPolicy.h>
 
 struct SubmitSpecs
 {
@@ -20,6 +21,7 @@ struct SubmitSpecs
     EPriority Priority = EPriority::Normal;
     std::function<Result<Success>()> Callable;
     bool ShouldRetry = false;
+    std::optional<RetryPolicy> retryPolicy = std::nullopt;
 };
 
 class Scheduler

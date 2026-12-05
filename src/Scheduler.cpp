@@ -31,7 +31,7 @@ Result<JobHandle> Scheduler::Submit(SubmitSpecs specs)
         if (ShuttingDown) return Error{EErrorCode::SchedulerStopped, "Scheduler is shut down"};
         id = JobId(JobIdCounter++);
         records.emplace(id, Record());
-        Job job(id, std::move(specs.Name), specs.Priority, std::move(specs.Callable));
+        Job job(id, std::move(specs.Name), specs.Priority, std::move(specs.Callable), specs.retryPolicy);
         jobQueue.Push(std::move(job));
     }
 
