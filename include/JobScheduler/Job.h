@@ -40,6 +40,7 @@ public:
     bool CanRetry() const;
     void PrepareRetry();
     const std::chrono::steady_clock::time_point GetReadyAt() const;
+    std::size_t GetAttempts() const;
 };
 
 #endif //JOBSCHEDULER_JOB_H

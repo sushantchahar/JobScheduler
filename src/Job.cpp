@@ -80,3 +80,8 @@ const std::chrono::steady_clock::time_point Job::GetReadyAt() const
 {
     return readyAt;
 }
+
+std::size_t Job::GetAttempts() const
+{
+    return attempts;
+}
