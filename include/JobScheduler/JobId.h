@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <compare>
 #include <functional>
+#include <ostream>
 
 class JobId
 {
@@ -12,6 +13,11 @@ private:
 public:
     explicit JobId(std::uint64_t value) : Value(value) {}
     auto operator<=>(const JobId&) const = default;
+    friend std::ostream& operator<<(std::ostream& ostream, const JobId& id)
+    {
+        ostream << id.Value;
+        return ostream;
+    }
 
     friend std::hash<JobId>;
 };
