@@ -4,6 +4,7 @@
 #include <JobScheduler/WorkerPool.h>
 #include <JobScheduler/JobId.h>
 #include <cassert>
+#include <iostream>
 #include <vector>
 
 Scheduler::Scheduler(std::size_t workerscount) :
@@ -11,7 +12,8 @@ workerPool(
     jobQueue,
     workerscount,
     [this](JobId id) {return OnJobStarted(id);},
-    [this](JobId id, EJobState state, Result<Success> result) {OnJobFinished(id, state, std::move(result));}
+    [this](JobId id, EJobState state, Result<Success> result) {OnJobFinished(id, state, std::move(result));},
+    [this](JobId id, std::size_t attempts, Result<Success>& result) {OnJobRetry(id, attempts, result);}
     )
 {}
 
@@ -65,6 +67,21 @@ void Scheduler::OnJobFinished(JobId id, EJobState state, Result<Success> result)
     assert(it != records.end());
     it->second.State = state;
     it->second.Outcome = std::move(result);
+}
+
+void Scheduler::OnJobRetry(JobId id, std::size_t attempts, Result<Success>& result)
+{
+    {
+        std::lock_guard<std::mutex> lock(SchedulerMutex);
+        auto it = records.find(id);
+        if (it == records.end()) return;
+        if (it->second.State != EJobState::Running) return;
+        it->second.State = EJobState::Pending;
+    }
+
+    std::cout << "JobId: " << id << "\n";
+    std::cout << "Attempts: " << attempts << "\n";
+    if (!result.IsOk()) std::cout << "Error Message: " << result.GetError().Message << "\n";
 }
 
 bool Scheduler::RunNext()
