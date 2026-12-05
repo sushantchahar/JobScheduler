@@ -15,6 +15,8 @@ public:
         std::size_t Base_Delay_In_Milliseconds,
         std::size_t Delay_Cap_In_Milliseconds
     );
+
+    RetryPolicy() = default;
     [[nodiscard]] std::chrono::milliseconds GetDelay(std::size_t currentretry);
 };
 
