@@ -74,6 +74,7 @@ add_executable(Tests
     tests/SchedulerConcurrencyTest.cpp
     tests/SchedulerStressTest.cpp
     tests/RetryPolicyTest.cpp
+    tests/JobRetryTest.cpp
 )
 
 # Link test executable with library and GTest
