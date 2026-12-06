@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <algorithm>
+#include <vector>
 #include <JobScheduler/Scheduler.h>
 #include <JobScheduler/RetryPolicy.h>
 #include <JobScheduler/JobHandle.h>
@@ -176,4 +178,44 @@ TEST(SchedulerRetryTest, OtherJobsRunWhileAJobWaitsForItsRetry)
     ASSERT_TRUE(WaitUntil([&] { return quick.IsFinished(); }, 500ms));
     EXPECT_EQ(quick.State(), EJobState::Succeeded);
     EXPECT_EQ(failingRuns.load(), 1);                // still waiting for its retry
+}
+
+
+
+
+// Thread Sanitizer single test
+TEST(SchedulerRetryStressTest, ManyRetryingJobsAllFinish)
+{
+    constexpr int kJobs    = 200;
+    constexpr int kWorkers = 8;
+
+    // One run counter per job. Declared BEFORE the scheduler so it outlives the workers.
+    std::vector<std::atomic<int>> runs(kJobs);
+
+    Scheduler scheduler(kWorkers);
+    std::vector<JobHandle> handles;
+    handles.reserve(kJobs);
+
+    for (int i = 0; i < kJobs; ++i)
+    {
+        const int failures = i % 3;   // job i fails 0, 1 or 2 times, then succeeds
+
+        handles.push_back(SubmitJob(scheduler,
+            [&runs, i, failures]() -> Result<Success> {
+                if (++runs[i] <= failures) return Fail("temporary");
+                return Success{};
+            },
+            true, FastPolicy(2)));    // 2 retries are enough for every job
+    }
+
+    ASSERT_TRUE(WaitUntil([&] {
+        return std::all_of(handles.begin(), handles.end(),
+                           [](const JobHandle& h) { return h.IsFinished(); });
+    }, 20000ms));                     // generous: ThreadSanitizer makes everything slower
+
+    for (int i = 0; i < kJobs; ++i)
+    {
+        EXPECT_EQ(handles[i].State(), EJobState::Succeeded) << "job " << i;
+        EXPECT_EQ(runs[i].load(), (i % 3) + 1) << "job " << i;   // exact run count
+    }
 }
