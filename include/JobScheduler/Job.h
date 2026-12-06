@@ -21,13 +21,14 @@ private:
     std::function<Result<Success>()> Callable;
     std::optional<Result<Success>> Outcome;
     std::size_t attempts = 0;
+    std::optional<RetryPolicy> retry_policy = std::nullopt;
     std::chrono::steady_clock::time_point readyAt = std::chrono::steady_clock::now();
-    std::optional<RetryPolicy> retry_policy;
     bool retry = false;
 
 public:
     Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable,
-        std::optional<RetryPolicy> retryPolicy = std::nullopt
+        std::optional<RetryPolicy> retryPolicy = std::nullopt,
+        std::chrono::milliseconds delay = std::chrono::milliseconds(0)
     );
     const std::string& GetName() const;
     JobId GetId() const;

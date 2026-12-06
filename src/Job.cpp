@@ -4,15 +4,17 @@
 #include <utility>
 
 Job::Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable,
-std::optional<RetryPolicy> retryPolicy
+std::optional<RetryPolicy> retryPolicy, std::chrono::milliseconds delay
 ) :
 Id(id),
 Name(std::move(name)),
 Priority(priority),
 Callable(std::move(callable)),
-retry_policy(retryPolicy)
+retry_policy(retryPolicy),
+readyAt(std::chrono::steady_clock::now() + delay)
 {
     if (!Callable) {throw std::invalid_argument("Callable cannot be null");}
+    if (delay < std::chrono::milliseconds(0)) {throw std::logic_error("delay must be non-negative");}
 }
 
 const std::string& Job::GetName() const
