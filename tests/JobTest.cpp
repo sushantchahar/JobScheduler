@@ -13,6 +13,27 @@
 #include <stdexcept>
 #include <type_traits>
 
+namespace
+{
+ using namespace std::chrono_literals;
+
+ RetryPolicy MakePolicy(std::size_t maxRetries)
+ {
+  RetryPolicy policy;
+  policy.Max_Retries = maxRetries;
+  policy.Base_Delay  = 50ms;
+  policy.Delay_Cap   = 1000ms;
+  return policy;
+ }
+
+ // ADAPT THIS to your real Job constructor, JobId, EPriority and Result.
+ Job MakeJob(std::optional<RetryPolicy> policy)
+ {
+  return Job(JobId{1}, "retry-test", EPriority::Normal,
+             [] { return Success{}; }, policy);
+ }
+}
+
 TEST(JobTest, StoresIdNameAndPriority)
 {
  std::string JobName = "PrintReport";
@@ -299,3 +320,82 @@ TEST(JobTest, GetOutcomeBeforeCompleteAsserts)
 }
 #endif
 
+TEST(JobTest, NewJobIsReadyImmediately)
+{
+ Job job = MakeJob(std::nullopt);
+
+ EXPECT_LE(job.GetReadyAt(), std::chrono::steady_clock::now());
+}
+
+TEST(JobTest, JobWithoutPolicyCannotRetry)
+{
+ Job job = MakeJob(std::nullopt);
+
+ EXPECT_FALSE(job.CanRetry());
+}
+
+TEST(JobTest, CanRetryWhileAttemptsRemain)
+{
+ Job job = MakeJob(MakePolicy(2));
+
+ EXPECT_TRUE(job.CanRetry());
+ job.PrepareRetry();
+ EXPECT_TRUE(job.CanRetry());
+}
+
+TEST(JobTest, CannotRetryAfterMaxRetriesReached)
+{
+ Job job = MakeJob(MakePolicy(2));
+
+ job.PrepareRetry();
+ job.PrepareRetry();
+
+ EXPECT_FALSE(job.CanRetry());
+}
+
+// Checks the counter through CanRetry: with max 3, each PrepareRetry
+// must use up exactly one retry, no more and no less.
+TEST(JobTest, PrepareRetryIncrementsAttempts)
+{
+ Job job = MakeJob(MakePolicy(3));
+
+ job.PrepareRetry();
+ EXPECT_TRUE(job.CanRetry());
+ job.PrepareRetry();
+ EXPECT_TRUE(job.CanRetry());
+ job.PrepareRetry();
+ EXPECT_FALSE(job.CanRetry());
+}
+
+TEST(JobTest, PrepareRetryPushesReadyAtForward)
+{
+ Job job = MakeJob(MakePolicy(3));
+
+ const auto before = std::chrono::steady_clock::now();
+ job.PrepareRetry();
+
+ EXPECT_GE(job.GetReadyAt(), before + 50ms);
+}
+
+TEST(JobTest, SecondRetryWaitsLongerThanFirst)
+{
+ Job job = MakeJob(MakePolicy(3));
+
+ const auto before1 = std::chrono::steady_clock::now();
+ job.PrepareRetry();
+ const auto first = job.GetReadyAt() - before1;
+
+ const auto before2 = std::chrono::steady_clock::now();
+ job.PrepareRetry();
+ const auto second = job.GetReadyAt() - before2;
+
+ EXPECT_GE(first, 50ms);    // base delay
+ EXPECT_GE(second, 100ms);  // doubled
+}
+
+TEST(JobTest, PrepareRetryWithoutPolicyIsRejected)
+{
+ Job job = MakeJob(std::nullopt);
+
+ EXPECT_THROW(job.PrepareRetry(), std::runtime_error);
+}

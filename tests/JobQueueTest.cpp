@@ -7,6 +7,38 @@
 #include <stop_token>
 #include <atomic>
 #include <functional>
+#include <future>
+
+namespace
+{
+    using namespace std::chrono_literals;
+
+    RetryPolicy MakePolicy(std::chrono::milliseconds base)
+    {
+        RetryPolicy policy;
+        policy.Max_Retries = 3;
+        policy.Base_Delay  = base;
+        policy.Delay_Cap   = 10000ms;
+        return policy;
+    }
+
+    // ADAPT THIS to your real Job constructor.
+    Job MakeReadyJob(std::uint64_t id, EPriority priority = EPriority::Normal)
+    {
+        return Job(JobId{id}, "queue-test", priority,
+                   [] { return Success{}; }, std::nullopt);
+    }
+
+    // A job whose readyAt is "now + delay".
+    Job MakeWaitingJob(std::uint64_t id, std::chrono::milliseconds delay,
+                       EPriority priority = EPriority::Normal)
+    {
+        Job job(JobId{id}, "queue-test", priority,
+                [] { return Success{}; }, MakePolicy(delay));
+        job.PrepareRetry();
+        return job;
+    }
+}
 
 TEST(JobQueueTest, EmptyQueue)
 {
@@ -345,4 +377,119 @@ TEST(JobQueueConcurrencyTest, StopWakesSleepingPop)
     }
 
     EXPECT_TRUE(returnedEmpty);
+}
+
+TEST(JobQueueTest, TryPopDoesNotReturnWaitingJobBeforeItIsDue)
+{
+    JobQueue queue;
+    queue.Push(MakeWaitingJob(1, 200ms));
+
+    EXPECT_FALSE(queue.TryPop().has_value());
+
+    std::this_thread::sleep_for(300ms);
+
+    auto job = queue.TryPop();
+    ASSERT_TRUE(job.has_value());
+    EXPECT_EQ(job->GetId(), JobId{1});
+}
+
+TEST(JobQueueTest, WaitingJobsComeOutEarliestFirst)
+{
+    JobQueue queue;
+    queue.Push(MakeWaitingJob(1, 300ms));
+    queue.Push(MakeWaitingJob(2, 100ms));
+    queue.Push(MakeWaitingJob(3, 200ms));
+
+    auto first  = queue.Pop();
+    auto second = queue.Pop();
+    auto third  = queue.Pop();
+
+    ASSERT_TRUE(first && second && third);
+    EXPECT_EQ(first->GetId(),  JobId{2});
+    EXPECT_EQ(second->GetId(), JobId{3});
+    EXPECT_EQ(third->GetId(),  JobId{1});
+}
+
+TEST(JobQueueTest, ReadyJobComesOutBeforeWaitingHigherPriorityJob)
+{
+    JobQueue queue;
+    queue.Push(MakeWaitingJob(1, 200ms, EPriority::High));
+    queue.Push(MakeReadyJob(2, EPriority::Normal));
+
+    auto first = queue.TryPop();
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(first->GetId(), JobId{2});
+
+    EXPECT_FALSE(queue.TryPop().has_value());  // the High job is not due yet
+
+    auto second = queue.Pop();                 // waits for it
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(second->GetId(), JobId{1});
+}
+
+TEST(JobQueueTest, SizeCountsReadyAndWaitingJobs)
+{
+    JobQueue queue;
+    EXPECT_TRUE(queue.Empty());
+
+    queue.Push(MakeReadyJob(1));
+    queue.Push(MakeWaitingJob(2, 5000ms));
+
+    EXPECT_EQ(queue.Size(), 2u);
+    EXPECT_FALSE(queue.Empty());
+}
+
+TEST(JobQueueTest, BlockingPopReturnsWaitingJobAfterItsDelay)
+{
+    JobQueue queue;
+
+    const auto start = std::chrono::steady_clock::now();
+    queue.Push(MakeWaitingJob(1, 100ms));
+
+    auto job = queue.Pop();
+
+    ASSERT_TRUE(job.has_value());
+    EXPECT_EQ(job->GetId(), JobId{1});
+    EXPECT_GE(std::chrono::steady_clock::now() - start, 100ms);
+}
+
+TEST(JobQueueTest, PushWithEarlierReadyAtWakesSleepingPop)
+{
+    JobQueue queue;
+    queue.Push(MakeWaitingJob(1, 1000ms));  // the consumer will sleep toward this
+
+    std::promise<std::optional<JobId>> got;
+    auto result = got.get_future();
+
+    std::jthread consumer([&](std::stop_token token) {
+        auto job = queue.Pop(token);
+        got.set_value(job ? std::optional<JobId>(job->GetId()) : std::nullopt);
+    });
+
+    std::this_thread::sleep_for(100ms);     // let the consumer start sleeping
+    queue.Push(MakeWaitingJob(2, 100ms));   // due much earlier
+
+    ASSERT_EQ(result.wait_for(600ms), std::future_status::ready);
+    auto id = result.get();
+    ASSERT_TRUE(id.has_value());
+    EXPECT_EQ(*id, JobId{2});
+}
+
+TEST(JobQueueTest, StopRequestWakesPopWaitingForRetry)
+{
+    JobQueue queue;
+    queue.Push(MakeWaitingJob(1, 5000ms));
+
+    std::promise<bool> returnedEmpty;
+    auto result = returnedEmpty.get_future();
+
+    std::jthread consumer([&](std::stop_token token) {
+        returnedEmpty.set_value(!queue.Pop(token).has_value());
+    });
+
+    std::this_thread::sleep_for(100ms);     // let the consumer start sleeping
+    consumer.request_stop();
+
+    ASSERT_EQ(result.wait_for(600ms), std::future_status::ready);
+    EXPECT_TRUE(result.get());
 }

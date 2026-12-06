@@ -13,12 +13,15 @@
 #include <string>
 #include <mutex>
 #include <JobScheduler/WorkerPool.h>
+#include <JobScheduler/RetryPolicy.h>
 
 struct SubmitSpecs
 {
     std::string Name;
     EPriority Priority = EPriority::Normal;
     std::function<Result<Success>()> Callable;
+    bool ShouldRetry = false;
+    std::optional<RetryPolicy> retryPolicy = std::nullopt;
 };
 
 class Scheduler
@@ -46,6 +49,7 @@ private:
     [[nodiscard]] Record FindRecord(JobId id) const;
     [[nodiscard]] bool OnJobStarted(JobId id);
     void OnJobFinished(JobId id, EJobState state, Result<Success> result);
+    void OnJobRetry(JobId id, std::size_t attempts, Result<Success>& result);
     bool CancelJob(JobId id);
 
 public:

@@ -3,11 +3,14 @@
 #include <cassert>
 #include <utility>
 
-Job::Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable) :
+Job::Job(JobId id, std::string name, EPriority priority, std::function<Result<Success>()> callable,
+std::optional<RetryPolicy> retryPolicy
+) :
 Id(id),
 Name(std::move(name)),
 Priority(priority),
-Callable(std::move(callable))
+Callable(std::move(callable)),
+retry_policy(retryPolicy)
 {
     if (!Callable) {throw std::invalid_argument("Callable cannot be null");}
 }
@@ -57,4 +60,28 @@ const Result<Success>& Job::GetOutcome() const
 {
     assert(Outcome.has_value());
     return *Outcome;
+}
+
+bool Job::CanRetry() const
+{
+    if (!retry_policy.has_value()) return false;
+    else if (attempts >= retry_policy->Max_Retries) return false;
+    return true;
+}
+
+void Job::PrepareRetry()
+{
+    if (!CanRetry()) throw std::runtime_error("No retry policy....");
+    attempts++;
+    readyAt = std::chrono::steady_clock::now() + retry_policy->GetDelay(attempts);
+}
+
+const std::chrono::steady_clock::time_point Job::GetReadyAt() const
+{
+    return readyAt;
+}
+
+std::size_t Job::GetAttempts() const
+{
+    return attempts;
 }

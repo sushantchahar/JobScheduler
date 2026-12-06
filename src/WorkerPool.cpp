@@ -1,10 +1,11 @@
 #include <JobScheduler/WorkerPool.h>
 #include <JobScheduler/JobExecution.h>
 
-WorkerPool::WorkerPool(JobQueue& queue, size_t WorkersCount, StartCallback onStart, FinishCallback onFinish) :
+WorkerPool::WorkerPool(JobQueue& queue, size_t WorkersCount, StartCallback onStart, FinishCallback onFinish, RetryCallback onRetry) :
 jobQueue(queue),
 OnStart(onStart),
-OnFinish(onFinish)
+OnFinish(onFinish),
+OnRetry(onRetry)
 {
     workers.reserve(WorkersCount);
     for (size_t i = 0; i < WorkersCount; ++i)
@@ -36,7 +37,15 @@ void WorkerPool::WorkerLoop(std::stop_token token)
         [[maybe_unused]] const bool toRunning = job.TryTransition(EJobState::Running);
         assert(toRunning);
 
-        const Result<Success> result = JobExecuter::RunJobSafely(job);
+        Result<Success> result = JobExecuter::RunJobSafely(job);
+
+        if (!result.IsOk() && job.CanRetry())
+        {
+            job.PrepareRetry();
+            OnRetry(id, job.GetAttempts(), result);
+            jobQueue.Push(std::move(job));
+            continue;
+        }
         job.Complete(result);
         OnFinish(id, job.GetState(), std::move(result));
     }
