@@ -14,6 +14,9 @@
 #include <mutex>
 #include <JobScheduler/WorkerPool.h>
 #include <JobScheduler/RetryPolicy.h>
+#include <chrono>
+
+inline constexpr std::chrono::milliseconds MaxDelay = std::chrono::hours(24 * 7);
 
 struct SubmitSpecs
 {
@@ -22,6 +25,7 @@ struct SubmitSpecs
     std::function<Result<Success>()> Callable;
     bool ShouldRetry = false;
     std::optional<RetryPolicy> retryPolicy = std::nullopt;
+    std::chrono::milliseconds Delay = std::chrono::milliseconds(0);
 };
 
 class Scheduler

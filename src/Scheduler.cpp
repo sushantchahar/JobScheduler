@@ -25,13 +25,15 @@ Scheduler::~Scheduler()
 Result<JobHandle> Scheduler::Submit(SubmitSpecs specs)
 {
     if (!specs.Callable) return Error{EErrorCode::InvalidArgument, "Callable cannot be empty"};
+    if (specs.Delay > MaxDelay) return Error{EErrorCode::InvalidArgument, "delay is overload than accepted limit"};
+    if (specs.Delay < std::chrono::milliseconds(0)) return Error{EErrorCode::InvalidArgument, "Delay cannot be negative"};
     JobId id(0);
     {
         std::lock_guard<std::mutex> lock(SchedulerMutex);
         if (ShuttingDown) return Error{EErrorCode::SchedulerStopped, "Scheduler is shut down"};
         id = JobId(JobIdCounter++);
         records.emplace(id, Record());
-        Job job(id, std::move(specs.Name), specs.Priority, std::move(specs.Callable), specs.retryPolicy);
+        Job job(id, std::move(specs.Name), specs.Priority, std::move(specs.Callable), specs.retryPolicy, specs.Delay);
         jobQueue.Push(std::move(job));
     }
 

@@ -71,6 +71,23 @@ bool WaitUntil(const std::function<bool()>& condition,
     }
     return condition();
 }
+
+    SubmitSpecs MakeDelaySpecs(
+    std::chrono::milliseconds delay,
+    std::function<Result<Success>()> work = []() -> Result<Success> { return Success{}; })
+{
+    SubmitSpecs specs;
+    specs.Name     = "delay-test";
+    specs.Callable = std::move(work);
+    specs.Delay    = delay;
+    return specs;
+}
+
+    // ---------- ADAPT: how to read the error code from a Result ----------
+    EErrorCode ErrorCodeOf(const Result<JobHandle>& result)
+{
+    return result.GetError().Code;
+}
 }  // namespace
 
 TEST(SchedulerRetryTest, JobFailsTwiceThenSucceeds)
@@ -218,4 +235,71 @@ TEST(SchedulerRetryStressTest, ManyRetryingJobsAllFinish)
         EXPECT_EQ(handles[i].State(), EJobState::Succeeded) << "job " << i;
         EXPECT_EQ(runs[i].load(), (i % 3) + 1) << "job " << i;   // exact run count
     }
+}
+
+TEST(SchedulerDelayTest, SubmitRejectsNegativeDelay)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(-1ms));
+
+    ASSERT_FALSE(submitted.IsOk());                                  // your check
+    EXPECT_EQ(ErrorCodeOf(submitted), EErrorCode::InvalidArgument);         // your code name
+}
+
+TEST(SchedulerDelayTest, SubmitRejectsDelayAboveMaximum)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(MaxDelay + 1ms));
+
+    ASSERT_FALSE(submitted.IsOk());
+    EXPECT_EQ(ErrorCodeOf(submitted), EErrorCode::InvalidArgument);
+}
+
+TEST(SchedulerDelayTest, SubmitAcceptsMaximumDelay)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(MaxDelay));
+
+    ASSERT_TRUE(submitted.IsOk());
+    EXPECT_EQ(submitted.GetValue().State(), EJobState::Pending);   // waiting, not run
+}
+
+TEST(SchedulerDelayTest, SubmitAcceptsZeroDelay)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(0ms));
+
+    ASSERT_TRUE(submitted.IsOk());
+    JobHandle handle = submitted.GetValue();
+    ASSERT_TRUE(WaitUntil([&] { return handle.IsFinished(); }));
+    EXPECT_EQ(handle.State(), EJobState::Succeeded);
+}
+
+TEST(SchedulerDelayTest, RejectedSubmitCreatesNoJob)
+{
+    std::atomic<int> runs{0};
+    Scheduler scheduler(1);
+
+    auto rejected = scheduler.Submit(MakeDelaySpecs(-1ms, [&]() -> Result<Success> {
+        ++runs;
+        return Success{};
+    }));
+    ASSERT_FALSE(rejected.IsOk());
+
+    std::this_thread::sleep_for(100ms);
+    EXPECT_EQ(runs.load(), 0);                       // the callable never ran
+
+    // the scheduler still works normally after a rejected submit
+    auto accepted = scheduler.Submit(MakeDelaySpecs(0ms, [&]() -> Result<Success> {
+        ++runs;
+        return Success{};
+    }));
+    ASSERT_TRUE(accepted.IsOk());
+    JobHandle handle = accepted.GetValue();
+    ASSERT_TRUE(WaitUntil([&] { return handle.IsFinished(); }));
+    EXPECT_EQ(runs.load(), 1);
 }
