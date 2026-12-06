@@ -71,6 +71,35 @@ bool WaitUntil(const std::function<bool()>& condition,
     }
     return condition();
 }
+
+    SubmitSpecs MakeDelaySpecs(
+    std::chrono::milliseconds delay,
+    std::function<Result<Success>()> work = []() -> Result<Success> { return Success{}; })
+{
+    SubmitSpecs specs;
+    specs.Name     = "delay-test";
+    specs.Callable = std::move(work);
+    specs.Delay    = delay;
+    return specs;
+}
+
+    // ---------- ADAPT: how to read the error code from a Result ----------
+    EErrorCode ErrorCodeOf(const Result<JobHandle>& result)
+{
+    return result.GetError().Code;
+}
+    JobHandle SubmitDelayedJob(Scheduler& scheduler, std::function<Result<Success>()> work,
+                           std::chrono::milliseconds delay, bool retry = false,
+                           RetryPolicy policy = FastPolicy(3))
+{
+    SubmitSpecs specs = MakeDelaySpecs(delay, std::move(work));
+    specs.ShouldRetry = retry;
+    if (retry) specs.retryPolicy = policy;
+
+    auto submitted = scheduler.Submit(std::move(specs));
+    if (!submitted.IsOk()) throw std::runtime_error("Submit failed");   // your check
+    return submitted.GetValue();                                               // your getter
+}
 }  // namespace
 
 TEST(SchedulerRetryTest, JobFailsTwiceThenSucceeds)
@@ -218,4 +247,176 @@ TEST(SchedulerRetryStressTest, ManyRetryingJobsAllFinish)
         EXPECT_EQ(handles[i].State(), EJobState::Succeeded) << "job " << i;
         EXPECT_EQ(runs[i].load(), (i % 3) + 1) << "job " << i;   // exact run count
     }
+}
+
+TEST(SchedulerDelayTest, SubmitRejectsNegativeDelay)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(-1ms));
+
+    ASSERT_FALSE(submitted.IsOk());                                  // your check
+    EXPECT_EQ(ErrorCodeOf(submitted), EErrorCode::InvalidArgument);         // your code name
+}
+
+TEST(SchedulerDelayTest, SubmitRejectsDelayAboveMaximum)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(MaxDelay + 1ms));
+
+    ASSERT_FALSE(submitted.IsOk());
+    EXPECT_EQ(ErrorCodeOf(submitted), EErrorCode::InvalidArgument);
+}
+
+TEST(SchedulerDelayTest, SubmitAcceptsMaximumDelay)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(MaxDelay));
+
+    ASSERT_TRUE(submitted.IsOk());
+    EXPECT_EQ(submitted.GetValue().State(), EJobState::Pending);   // waiting, not run
+}
+
+TEST(SchedulerDelayTest, SubmitAcceptsZeroDelay)
+{
+    Scheduler scheduler(1);
+
+    auto submitted = scheduler.Submit(MakeDelaySpecs(0ms));
+
+    ASSERT_TRUE(submitted.IsOk());
+    JobHandle handle = submitted.GetValue();
+    ASSERT_TRUE(WaitUntil([&] { return handle.IsFinished(); }));
+    EXPECT_EQ(handle.State(), EJobState::Succeeded);
+}
+
+TEST(SchedulerDelayTest, RejectedSubmitCreatesNoJob)
+{
+    std::atomic<int> runs{0};
+    Scheduler scheduler(1);
+
+    auto rejected = scheduler.Submit(MakeDelaySpecs(-1ms, [&]() -> Result<Success> {
+        ++runs;
+        return Success{};
+    }));
+    ASSERT_FALSE(rejected.IsOk());
+
+    std::this_thread::sleep_for(100ms);
+    EXPECT_EQ(runs.load(), 0);                       // the callable never ran
+
+    // the scheduler still works normally after a rejected submit
+    auto accepted = scheduler.Submit(MakeDelaySpecs(0ms, [&]() -> Result<Success> {
+        ++runs;
+        return Success{};
+    }));
+    ASSERT_TRUE(accepted.IsOk());
+    JobHandle handle = accepted.GetValue();
+    ASSERT_TRUE(WaitUntil([&] { return handle.IsFinished(); }));
+    EXPECT_EQ(runs.load(), 1);
+}
+
+TEST(SchedulerDelayTest, DelayedJobDoesNotRunBeforeItsDelay)
+{
+    std::atomic<bool> ran{false};
+    Scheduler scheduler(1);
+
+    const auto start = Clock::now();
+    JobHandle handle = SubmitDelayedJob(scheduler, [&]() -> Result<Success> {
+        ran = true;
+        return Success{};
+    }, 500ms);
+
+    std::this_thread::sleep_for(100ms);
+    EXPECT_FALSE(ran.load());                        // still waiting
+    EXPECT_EQ(handle.State(), EJobState::Pending);
+
+    ASSERT_TRUE(WaitUntil([&] { return handle.IsFinished(); }));
+    EXPECT_GE(Clock::now() - start, 500ms);          // it did not finish early
+    EXPECT_EQ(handle.State(), EJobState::Succeeded);
+}
+
+TEST(SchedulerDelayTest, DelayedJobsRunInOrderOfTheirDelays)
+{
+    std::mutex orderMutex;
+    std::vector<int> order;
+    Scheduler scheduler(1);
+
+    auto record = [&](int id) {
+        return [&, id]() -> Result<Success> {
+            std::lock_guard<std::mutex> lock(orderMutex);
+            order.push_back(id);
+            return Success{};
+        };
+    };
+
+    JobHandle slow = SubmitDelayedJob(scheduler, record(1), 300ms);   // submitted first
+    JobHandle fast = SubmitDelayedJob(scheduler, record(2), 100ms);   // due earlier
+
+    ASSERT_TRUE(WaitUntil([&] { return slow.IsFinished() && fast.IsFinished(); }));
+
+    std::lock_guard<std::mutex> lock(orderMutex);
+    ASSERT_EQ(order.size(), 2u);
+    EXPECT_EQ(order[0], 2);
+    EXPECT_EQ(order[1], 1);
+}
+
+TEST(SchedulerDelayTest, OtherJobsRunWhileADelayedJobWaits)
+{
+    std::atomic<bool> delayedRan{false};
+    Scheduler scheduler(1);                           // ONE worker on purpose
+
+    [[maybe_unused]] auto delayed = SubmitDelayedJob(scheduler, [&]() -> Result<Success> {
+        delayedRan = true;
+        return Success{};
+    }, 800ms);
+
+    JobHandle quick = SubmitDelayedJob(scheduler, []() -> Result<Success> {
+        return Success{};
+    }, 0ms);
+
+    ASSERT_TRUE(WaitUntil([&] { return quick.IsFinished(); }, 500ms));
+    EXPECT_EQ(quick.State(), EJobState::Succeeded);
+    EXPECT_FALSE(delayedRan.load());                  // still waiting for its delay
+}
+
+TEST(SchedulerDelayTest, CancelWhileDelayedStopsTheJob)
+{
+    std::atomic<bool> ran{false};
+    Scheduler scheduler(1);
+
+    JobHandle handle = SubmitDelayedJob(scheduler, [&]() -> Result<Success> {
+        ran = true;
+        return Success{};
+    }, 400ms);
+
+    EXPECT_EQ(handle.State(), EJobState::Pending);
+    EXPECT_TRUE(handle.Cancel());
+
+    std::this_thread::sleep_for(600ms);               // longer than the delay
+    EXPECT_FALSE(ran.load());
+    EXPECT_EQ(handle.State(), EJobState::Cancelled);
+}
+
+TEST(SchedulerDelayTest, DelayAppliesOnlyToFirstAttempt)
+{
+    std::mutex timesMutex;
+    std::vector<Clock::time_point> runTimes;
+    Scheduler scheduler(1);
+
+    const auto start = Clock::now();
+    JobHandle handle = SubmitDelayedJob(scheduler, [&]() -> Result<Success> {
+        std::lock_guard<std::mutex> lock(timesMutex);
+        runTimes.push_back(Clock::now());
+        if (runTimes.size() == 1) return Fail("first attempt fails");
+        return Success{};
+    }, 400ms, true, FastPolicy(2, 10ms));             // delay 400 ms, retry backoff 10 ms
+
+    ASSERT_TRUE(WaitUntil([&] { return handle.IsFinished(); }));
+    EXPECT_EQ(handle.State(), EJobState::Succeeded);
+
+    std::lock_guard<std::mutex> lock(timesMutex);
+    ASSERT_EQ(runTimes.size(), 2u);
+    EXPECT_GE(runTimes[0] - start, 400ms);            // first run waited for the delay
+    EXPECT_LT(runTimes[1] - runTimes[0], 300ms);      // the retry did NOT wait again
 }

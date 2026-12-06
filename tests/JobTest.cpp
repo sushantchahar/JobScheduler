@@ -16,6 +16,7 @@
 namespace
 {
  using namespace std::chrono_literals;
+ using Clock = std::chrono::steady_clock;
 
  RetryPolicy MakePolicy(std::size_t maxRetries)
  {
@@ -31,6 +32,21 @@ namespace
  {
   return Job(JobId{1}, "retry-test", EPriority::Normal,
              [] { return Success{}; }, policy);
+ }
+
+ Job MakeDelayedJob(std::chrono::milliseconds delay)
+ {
+  return Job(JobId{1}, "delay-test", EPriority::Normal,
+             []() -> Result<Success> { return Success{}; },
+             std::nullopt, delay);
+ }
+
+ // Same job, but leaving the delay out so the default is used.
+ Job MakeJobWithDefaultDelay()
+ {
+  return Job(JobId{1}, "delay-test", EPriority::Normal,
+             []() -> Result<Success> { return Success{}; },
+             std::nullopt);
  }
 }
 
@@ -398,4 +414,33 @@ TEST(JobTest, PrepareRetryWithoutPolicyIsRejected)
  Job job = MakeJob(std::nullopt);
 
  EXPECT_THROW(job.PrepareRetry(), std::runtime_error);
+}
+
+TEST(JobTest, JobWithoutDelayIsReadyImmediately)
+{
+ Job job = MakeJobWithDefaultDelay();
+
+ EXPECT_LE(job.GetReadyAt(), Clock::now());
+}
+
+TEST(JobTest, ZeroDelayEqualsNoDelay)
+{
+ Job job = MakeDelayedJob(0ms);
+
+ EXPECT_LE(job.GetReadyAt(), Clock::now());
+}
+
+TEST(JobTest, JobWithDelayIsNotReadyYet)
+{
+ Job job = MakeDelayedJob(5000ms);   // long, so a slow machine cannot make this flaky
+
+ EXPECT_GT(job.GetReadyAt(), Clock::now());
+}
+
+TEST(JobTest, ReadyAtIsAtLeastDelayAfterCreation)
+{
+ const auto before = Clock::now();
+ Job job = MakeDelayedJob(100ms);
+
+ EXPECT_GE(job.GetReadyAt(), before + 100ms);
 }
